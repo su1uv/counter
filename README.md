@@ -8,6 +8,7 @@ Counter is a Go service. A store manager asks a question in Spanish or English, 
 - Docker with Compose (local Postgres 18)
 - goose v3.27.3 CLI (only to create migration files)
 - sqlc v1.31.1 CLI (only to regenerate `internal/store`)
+- golangci-lint v2.15.0
 
 ## Environment variables
 
@@ -91,6 +92,8 @@ make test               # unit tests, no database
 make test-integration   # needs `make db-up`; uses the counter_test database
 make cover              # coverage profile
 ```
+
+CI runs on every pull request and on pushes to `main`. It runs `golangci-lint run ./...` (v2.15.0, config in `.golangci.yml`), `go mod tidy -diff`, `make sqlc-check`, and `make test-integration` against Postgres 18.
 
 ## Generated code
 
