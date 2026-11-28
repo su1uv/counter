@@ -46,9 +46,6 @@ func TestQueriesAgainstMigratedSchema(t *testing.T) {
 	if got, err := q.Ping(ctx); err != nil || got != 1 {
 		t.Fatalf("Ping = %d, %v; want 1, nil", got, err)
 	}
-	if got, err := q.CountSchemaProbe(ctx); err != nil || got != 0 {
-		t.Fatalf("CountSchemaProbe = %d, %v; want 0, nil", got, err)
-	}
 }
 
 func TestSeedQueries(t *testing.T) {

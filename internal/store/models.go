@@ -181,10 +181,6 @@ type SaleReturnLine struct {
 	RefundCents int64
 }
 
-type SchemaProbe struct {
-	ID int64
-}
-
 type StockLevel struct {
 	BranchID int64
 	ItemID   int64

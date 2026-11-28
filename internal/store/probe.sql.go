@@ -9,17 +9,6 @@ import (
 	"context"
 )
 
-const countSchemaProbe = `-- name: CountSchemaProbe :one
-SELECT count(*) FROM schema_probe
-`
-
-func (q *Queries) CountSchemaProbe(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countSchemaProbe)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const ping = `-- name: Ping :one
 SELECT 1::int AS ok
 `

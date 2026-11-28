@@ -69,27 +69,25 @@ func TestRunLifecycle(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	var out bytes.Buffer
-	all := []string{"00001_schema_probe.sql", "00002_retail_core.sql", "00003_sales_realism.sql", "00004_inventory.sql", "00005_cash_register.sql", "00006_customers_cfdi.sql"}
+	all := []string{"00002_retail_core.sql", "00003_sales_realism.sql", "00004_inventory.sql", "00005_cash_register.sql", "00006_customers_cfdi.sql"}
 
 	steps := []struct {
 		command       string
 		wantOut       []string
-		wantProbe     bool
 		wantRetail    bool
 		wantRealism   bool
 		wantInventory bool
 		wantCash      bool
 		wantCustomers bool
 	}{
-		{"up", all, true, true, true, true, true, true},
-		{"status", all, true, true, true, true, true, true},
-		{"down", []string{"00006_customers_cfdi.sql"}, true, true, true, true, true, false},
-		{"down", []string{"00005_cash_register.sql"}, true, true, true, true, false, false},
-		{"down", []string{"00004_inventory.sql"}, true, true, true, false, false, false},
-		{"down", []string{"00003_sales_realism.sql"}, true, true, false, false, false, false},
-		{"down", []string{"00002_retail_core.sql"}, true, false, false, false, false, false},
-		{"down", []string{"00001_schema_probe.sql"}, false, false, false, false, false, false},
-		{"up", all, true, true, true, true, true, true},
+		{"up", all, true, true, true, true, true},
+		{"status", all, true, true, true, true, true},
+		{"down", []string{"00006_customers_cfdi.sql"}, true, true, true, true, false},
+		{"down", []string{"00005_cash_register.sql"}, true, true, true, false, false},
+		{"down", []string{"00004_inventory.sql"}, true, true, false, false, false},
+		{"down", []string{"00003_sales_realism.sql"}, true, false, false, false, false},
+		{"down", []string{"00002_retail_core.sql"}, false, false, false, false, false},
+		{"up", all, true, true, true, true, true},
 	}
 	downAll(ctx, db)
 	t.Cleanup(func() { downAll(ctx, db) })
@@ -103,8 +101,8 @@ func TestRunLifecycle(t *testing.T) {
 				t.Fatalf("%s output %q lacks %q", s.command, out.String(), want)
 			}
 		}
-		if got := tableExists(t, db, "schema_probe"); got != s.wantProbe {
-			t.Fatalf("after %s: schema_probe exists = %v, want %v", s.command, got, s.wantProbe)
+		if tableExists(t, db, "schema_probe") {
+			t.Fatalf("after %s: schema_probe exists", s.command)
 		}
 		for _, table := range retailTables {
 			if got := tableExists(t, db, table); got != s.wantRetail {

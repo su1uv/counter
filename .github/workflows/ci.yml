@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:18
+        image: pgvector/pgvector:pg18-trixie
         env:
           POSTGRES_USER: counter
           POSTGRES_PASSWORD: counter
