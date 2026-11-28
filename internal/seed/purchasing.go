@@ -17,7 +17,7 @@ const (
 func generateSuppliers() []Supplier {
 	out := make([]Supplier, len(supplierDefs))
 	for i, s := range supplierDefs {
-		out[i] = Supplier{Code: s.Code, Name: s.Name, City: s.City, LeadTimeDays: s.LeadTimeDays}
+		out[i] = Supplier(s)
 	}
 	return out
 }

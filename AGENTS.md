@@ -10,6 +10,7 @@ Counter is a Go service. A store manager asks, in Spanish or English, a question
 - Each plan or phase is a sequence of steps. Each step is one atomic, self-explanatory commit. Write simple, readable, maintainable code. Simplicity over ingenuity.
 - Commit messages are short and use one of these prefixes: `feat:`, `chore:`, `bug:`, `misc:`, `docs:`.
 - Use test-driven development. Aim for 100% coverage when that is meaningful. Prefer table-driven tests when they fit.
+- Before asking to push, run the checks CI runs: `golangci-lint run ./...` (v2.15.0), `go mod tidy -diff`, `make sqlc-check`, and `make test-integration`.
 - When a task is finished, create a new local branch and commit the work there. Then stop. Ask Emilio before pushing, and before opening a draft pull request into `main`.
 - Never push to `main`, and never push to a branch that runs an automated pipeline, such as staging or pre-prod.
 - When a task finishes, reread this file. If it should change, show the proposed edit and wait for Emilio's explicit approval before changing it.
