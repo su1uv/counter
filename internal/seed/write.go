@@ -16,7 +16,7 @@ func Write(ctx context.Context, db *sql.DB, ds Dataset) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if err := insert(ctx, store.New(tx), ds); err != nil {
 		return err
 	}
