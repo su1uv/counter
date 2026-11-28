@@ -118,6 +118,67 @@ func TestMarginDip(t *testing.T) {
 	}
 }
 
+func TestRegisterShort(t *testing.T) {
+	ds := mustGenerate(t, Default())
+	from := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 8, 9, 0, 0, 0, 0, time.UTC)
+	edgeBefore := from.AddDate(0, 0, -1)
+	edgeAfter := to.AddDate(0, 0, 1)
+
+	opens := map[string][]int{}
+	var edges, centro int
+	for i, sh := range ds.Shifts {
+		reg := ds.Registers[sh.Register]
+		branch := ds.Branches[reg.Branch]
+		opened := dateOf(sh.OpenedAt)
+		short := sh.CountedCashCents - sh.ExpectedCashCents
+		switch {
+		case branch.Name == "Polanco" && reg.Code == "S02-C1" && inWindow(opened, from, to):
+			if short != -50_000 {
+				t.Fatalf("shift %d on %s is %d centavos off, want -50000", i, opened.Format(time.DateOnly), short)
+			}
+			opens[opened.Format(time.DateOnly)] = append(opens[opened.Format(time.DateOnly)], clockSeconds(sh.OpenedAt))
+		case branch.Name == "Polanco" && reg.Code == "S02-C1" && (opened.Equal(edgeBefore) || opened.Equal(edgeAfter)):
+			edges++
+			if short == -50_000 {
+				t.Fatalf("Polanco shift on %s is forced 500 MXN short", opened.Format(time.DateOnly))
+			}
+		case branch.Name == "Centro" && inWindow(opened, from, to):
+			centro++
+			if short == -50_000 {
+				t.Fatalf("Centro shift on %s is forced 500 MXN short", opened.Format(time.DateOnly))
+			}
+		}
+	}
+	if edges == 0 || centro == 0 {
+		t.Fatalf("edge shifts %d, Centro shifts %d, want some of each", edges, centro)
+	}
+	want := map[string][]int{
+		"2026-08-03": {11 * 3600},
+		"2026-08-04": {11 * 3600},
+		"2026-08-05": {11 * 3600},
+		"2026-08-06": {11 * 3600},
+		"2026-08-07": {11 * 3600, 16 * 3600},
+		"2026-08-08": {11 * 3600, 16 * 3600},
+		"2026-08-09": {11 * 3600},
+	}
+	if len(opens) != len(want) {
+		t.Fatalf("planted %d days, want %d: %v", len(opens), len(want), opens)
+	}
+	var n int
+	for day, clocks := range want {
+		got := opens[day]
+		slices.Sort(got)
+		n += len(got)
+		if !slices.Equal(got, clocks) {
+			t.Fatalf("%s opens at %v, want %v", day, got, clocks)
+		}
+	}
+	if n != 9 {
+		t.Fatalf("planted %d shifts, want 9", n)
+	}
+}
+
 func TestPlantedAnomalies(t *testing.T) {
 	db := openMigratedDB(t)
 	if err := Write(context.Background(), db, mustGenerate(t, Default())); err != nil {
@@ -202,6 +263,76 @@ func TestPlantedAnomalies(t *testing.T) {
 	if plantedUndiscounted <= otherMin {
 		t.Fatalf("discount-ignored margin %d is not above the other weeks' minimum %d", plantedUndiscounted, otherMin)
 	}
+
+	shifts, err := db.Query(`
+		SELECT (sh.opened_at AT TIME ZONE 'America/Mexico_City')::date AS opened_on,
+		       sh.counted_cash_cents - sh.expected_cash_cents AS short_cents
+		FROM register_shifts sh
+		JOIN cash_registers r ON r.id = sh.register_id
+		WHERE r.code = 'S02-C1'
+		  AND (sh.opened_at AT TIME ZONE 'America/Mexico_City')::date
+		      BETWEEN DATE '2026-08-03' AND DATE '2026-08-09'
+		ORDER BY sh.opened_at`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shifts.Close()
+	var shorts int
+	for shifts.Next() {
+		var opened time.Time
+		var short int64
+		if err := shifts.Scan(&opened, &short); err != nil {
+			t.Fatal(err)
+		}
+		if short != -50_000 {
+			t.Fatalf("%s short %d centavos, want -50000", opened.Format(time.DateOnly), short)
+		}
+		shorts++
+	}
+	if err := shifts.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if shorts != 9 {
+		t.Fatalf("%d Polanco shifts that week, want 9", shorts)
+	}
+
+	zeroViolations(t, db, []struct{ name, query string }{
+		{"other shifts stay within 200 pesos", `
+			SELECT count(*)
+			FROM register_shifts sh
+			JOIN cash_registers r ON r.id = sh.register_id
+			WHERE abs(sh.counted_cash_cents - sh.expected_cash_cents) > 20000
+			  AND NOT (
+			      r.code = 'S02-C1'
+			      AND (sh.opened_at AT TIME ZONE 'America/Mexico_City')::date
+			          BETWEEN DATE '2026-08-03' AND DATE '2026-08-09'
+			  )`},
+		{"no cash movement is the 500 peso short", `
+			SELECT count(*)
+			FROM cash_movements m
+			JOIN register_shifts sh ON sh.id = m.shift_id
+			JOIN cash_registers r ON r.id = sh.register_id
+			WHERE r.code = 'S02-C1' AND m.amount_cents = 50000
+			  AND (sh.opened_at AT TIME ZONE 'America/Mexico_City')::date
+			      BETWEEN DATE '2026-08-03' AND DATE '2026-08-09'`},
+		// sum() is numeric. Cast cash to bigint so the refund share uses the
+		// same integer division as cashRefund; the uncast quotient is not.
+		{"expected cash equals the shift's cash flows", `SELECT count(*) FROM register_shifts sh
+			JOIN cash_registers reg ON reg.id = sh.register_id
+			WHERE sh.expected_cash_cents <> sh.opening_float_cents
+			+ coalesce((SELECT sum(p.amount_cents)::bigint FROM sale_payments p
+				JOIN sales s ON s.id = p.sale_id
+				WHERE s.shift_id = sh.id AND s.status = 'completed' AND p.method = 'cash'), 0)
+			- coalesce((SELECT sum((2 * ret.total_cents * cash.cash_cents::bigint + s.total_cents) / (2 * s.total_cents))
+				FROM sale_returns ret
+				JOIN sales s ON s.id = ret.sale_id
+				JOIN LATERAL (SELECT coalesce(sum(p.amount_cents), 0) AS cash_cents
+					FROM sale_payments p WHERE p.sale_id = s.id AND p.method = 'cash') cash ON true
+				WHERE s.branch_id = reg.branch_id
+				AND ret.returned_at >= sh.opened_at AND ret.returned_at < sh.closed_at
+				AND cash.cash_cents > 0 AND s.total_cents > 0), 0)
+			- coalesce((SELECT sum(m.amount_cents)::bigint FROM cash_movements m WHERE m.shift_id = sh.id), 0)`},
+	})
 }
 
 func saleLines(ds Dataset, code, name string, from, to time.Time) []SaleLine {

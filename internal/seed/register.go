@@ -83,6 +83,7 @@ func (s *simulation) shiftAt(branch int, at time.Time) int {
 // withdrawn to the safe in multiples of 100 MXN. One shift in five counts
 // over or short by at most 200 MXN; the rest count exact. The choice comes
 // from the shift index, so it does not disturb the sales random stream.
+// plantRegisterShort then counts nine Polanco shifts 500 MXN short.
 const (
 	pettyExpenseCents   = 15_000  // 150 MXN
 	withdrawalMinCents  = 100_000 // 1,000 MXN
@@ -132,6 +133,7 @@ func (s *simulation) closeShift(i int) {
 	}
 	s.ds.Shifts[i].ExpectedCashCents = available
 	s.ds.Shifts[i].CountedCashCents = available + overShortCents(i)
+	plantRegisterShort(s, i)
 }
 
 // cashPaid is the cash tender of a sale. Cancelled sales have none.

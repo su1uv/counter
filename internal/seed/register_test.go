@@ -304,10 +304,13 @@ func TestCashCounts(t *testing.T) {
 		if sh.ExpectedCashCents != want {
 			t.Fatalf("shift %d expected %d, cash flows sum to %d", i, sh.ExpectedCashCents, want)
 		}
-		if sh.CountedCashCents != want+overShortCents(i) {
+		if registerShortPlanted(ds, i) {
+			if sh.CountedCashCents != want-registerShortCents {
+				t.Fatalf("shift %d counted %d, want %d", i, sh.CountedCashCents, want-registerShortCents)
+			}
+		} else if sh.CountedCashCents != want+overShortCents(i) {
 			t.Fatalf("shift %d counted %d, want %d", i, sh.CountedCashCents, want+overShortCents(i))
-		}
-		if abs64(sh.CountedCashCents-sh.ExpectedCashCents) > int64(overShortMaxPesos)*100 {
+		} else if abs64(sh.CountedCashCents-sh.ExpectedCashCents) > int64(overShortMaxPesos)*100 {
 			t.Fatalf("shift %d is off by %d centavos", i, sh.CountedCashCents-sh.ExpectedCashCents)
 		}
 		if sh.CountedCashCents == sh.ExpectedCashCents {
