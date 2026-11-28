@@ -2,7 +2,7 @@ package seed
 
 import "time"
 
-// Planted anomalies are catalogued in the README seed section.
+// Planted anomalies are catalogued in docs/seed.md.
 
 // Centro's margin dip is every sale line from Monday 2026-06-01 through
 // Sunday 2026-06-07, discounted exactly 20%. The overwrite draws no random
