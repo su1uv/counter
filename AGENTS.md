@@ -18,5 +18,3 @@ Counter is a Go service. A store manager asks, in Spanish or English, a question
 ## Follow-ups
 
 A follow-up is added only after Emilio's explicit approval. This section stays within 60 lines.
-
-- Labeled anomalies: plant a few documented ones, like a margin dip in one branch with a known cause and the SQL that proves it. Right now the anomalies are only statistical, so "why did margin drop?" has no exact answer to test against.
