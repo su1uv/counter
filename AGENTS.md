@@ -14,3 +14,12 @@ Counter is a Go service. A store manager asks, in Spanish or English, a question
 - When a task is finished, create a new local branch and commit the work there. Then stop. Ask Emilio before pushing, and before opening a draft pull request into `main`.
 - Never push to `main`, and never push to a branch that runs an automated pipeline, such as staging or pre-prod.
 - When a task finishes, reread this file. If it should change, show the proposed edit and wait for Emilio's explicit approval before changing it.
+
+## Follow-ups
+
+A follow-up is added only after Emilio's explicit approval. This section stays within 60 lines.
+
+- Branding: the repo has no description, topics or LICENSE, so a recruiter won't see "Go POS/ERP operations copilot." Add a one-line description and an MIT license.
+- Labeled anomalies: plant a few documented ones, like a margin dip in one branch with a known cause and the SQL that proves it. Right now the anomalies are only statistical, so "why did margin drop?" has no exact answer to test against.
+- pgvector: switch Compose and CI to a Postgres image that has it now, so you don't have to swap databases when you start the document search.
+- Cleanup: delete the leftover schema_probe migration and query.
