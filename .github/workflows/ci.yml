@@ -29,3 +29,7 @@ jobs:
           # The v2.15.0 release binary was built with go1.27.0, older than go.mod.
           install-mode: goinstall
       - run: go mod tidy -diff
+      - uses: sqlc-dev/setup-sqlc@bac53b7fb28c039a6c7f5736fd1e89744021bdd6 # v5.0.0
+        with:
+          sqlc-version: '1.31.1'
+      - run: make sqlc-check
