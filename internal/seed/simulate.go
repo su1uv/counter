@@ -104,6 +104,7 @@ func (s *simulation) sell(b int, day time.Time) {
 		if lines == nil {
 			continue
 		}
+		plantMarginDip(branch, day, lines)
 		s.folios[b]++
 		soldAt := time.Date(y, m, d, 0, 0, sec, 0, s.loc)
 		sale := Sale{
