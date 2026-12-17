@@ -3,7 +3,9 @@ package gemini
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"google.golang.org/genai"
 	"google.golang.org/genai/interactions/models/interactions"
@@ -118,4 +120,102 @@ func toTools(tools []llm.Tool) []interactions.Tool {
 		out = append(out, interactions.NewTool(fn))
 	}
 	return out
+}
+
+// fromInteraction translates an Interactions reply into a neutral response.
+func fromInteraction(in *interactions.Interaction) (llm.Response, error) {
+	if in == nil {
+		return llm.Response{}, errors.New("gemini: empty response")
+	}
+	msg := llm.Message{Role: llm.RoleAssistant}
+	for _, step := range in.Steps {
+		part, ok, err := fromStep(step)
+		if err != nil {
+			return llm.Response{}, err
+		}
+		if ok {
+			msg.Parts = append(msg.Parts, part)
+		}
+	}
+
+	var stop llm.StopReason
+	switch in.Status {
+	case interactions.InteractionStatusCompleted, interactions.InteractionStatusRequiresAction:
+		stop = llm.StopEnd
+		if len(msg.ToolCalls()) > 0 {
+			stop = llm.StopToolUse
+		} else if in.Status == interactions.InteractionStatusRequiresAction {
+			return llm.Response{}, errors.New("gemini: interaction requires_action without function calls")
+		}
+	case interactions.InteractionStatusIncomplete:
+		stop = llm.StopMaxTokens
+	default:
+		return llm.Response{}, statusError(in)
+	}
+
+	return llm.Response{Message: msg, StopReason: stop, Usage: fromUsage(in.Usage)}, nil
+}
+
+// fromStep returns ok false for a step that adds no part.
+func fromStep(step interactions.Step) (llm.Part, bool, error) {
+	switch {
+	case step.ModelOutputStep != nil:
+		out := step.ModelOutputStep
+		if out.Error != nil {
+			return nil, false, fmt.Errorf("gemini: model output error: %d: %s", deref(out.Error.Code), deref(out.Error.Message))
+		}
+		var b strings.Builder
+		for _, c := range out.Content {
+			if c.TextContent != nil {
+				b.WriteString(c.TextContent.Text)
+			}
+		}
+		if b.Len() == 0 {
+			return nil, false, nil
+		}
+		return llm.Text{Text: b.String()}, true, nil
+	case step.FunctionCallStep != nil:
+		call := step.FunctionCallStep
+		args := call.Arguments
+		if args == nil {
+			args = map[string]any{}
+		}
+		data, err := json.Marshal(args)
+		if err != nil {
+			return nil, false, fmt.Errorf("gemini: function call %s arguments: %w", call.ID, err)
+		}
+		return llm.ToolCall{ID: call.ID, Name: call.Name, Args: data}, true, nil
+	default:
+		data, err := json.Marshal(step)
+		if err != nil {
+			return nil, false, fmt.Errorf("gemini: %s step: %w", step.Type, err)
+		}
+		return llm.Opaque{Provider: providerName, Data: data}, true, nil
+	}
+}
+
+func statusError(in *interactions.Interaction) error {
+	if len(in.Errors) == 0 {
+		return fmt.Errorf("gemini: interaction %s", in.Status)
+	}
+	e := in.Errors[0]
+	return fmt.Errorf("gemini: interaction %s: %s: %s", in.Status, deref(e.Code), deref(e.Message))
+}
+
+func fromUsage(u *interactions.Usage) llm.Usage {
+	if u == nil {
+		return llm.Usage{}
+	}
+	return llm.Usage{
+		InputTokens:  deref(u.TotalInputTokens),
+		OutputTokens: deref(u.TotalOutputTokens) + deref(u.TotalThoughtTokens),
+	}
+}
+
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
 }

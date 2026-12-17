@@ -2,8 +2,12 @@ package gemini
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
+	"strings"
 	"testing"
+
+	"google.golang.org/genai/interactions/models/interactions"
 
 	"github.com/su1uv/counter/internal/llm"
 )
@@ -152,4 +156,211 @@ func TestToTools(t *testing.T) {
 			assertJSON(t, toTools(tt.tools), tt.want)
 		})
 	}
+}
+
+func interaction(t *testing.T, body string) *interactions.Interaction {
+	t.Helper()
+	var in interactions.Interaction
+	if err := json.Unmarshal([]byte(body), &in); err != nil {
+		t.Fatalf("unmarshal interaction: %v", err)
+	}
+	return &in
+}
+
+func TestFromInteraction(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		want    llm.Response
+		wantErr string
+	}{
+		{
+			name: "completed with text",
+			body: `{"id":"i1","status":"completed",
+				"steps":[{"type":"model_output","content":[{"type":"text","text":"Bajó 3 puntos."}]}],
+				"usage":{"total_input_tokens":10,"total_output_tokens":5}}`,
+			want: llm.Response{
+				Message:    assistant(llm.Text{Text: "Bajó 3 puntos."}),
+				StopReason: llm.StopEnd,
+				Usage:      llm.Usage{InputTokens: 10, OutputTokens: 5},
+			},
+		},
+		{
+			name: "two text contents are joined",
+			body: `{"id":"i1","status":"completed",
+				"steps":[{"type":"model_output","content":[{"type":"text","text":"Ba"},{"type":"text","text":"jó"}]}]}`,
+			want: llm.Response{Message: assistant(llm.Text{Text: "Bajó"}), StopReason: llm.StopEnd},
+		},
+		{
+			name: "empty and non-text output is skipped",
+			body: `{"id":"i1","status":"completed",
+				"steps":[{"type":"model_output","content":[{"type":"image","data":"eA==","mime_type":"image/png"}]}]}`,
+			want: llm.Response{Message: assistant(), StopReason: llm.StopEnd},
+		},
+		{
+			name: "requires action with thought and calls",
+			body: `{"id":"i1","status":"requires_action","steps":[
+				{"type":"thought","signature":"c2ln"},
+				{"type":"function_call","id":"a","name":"f","arguments":{"branch":"Centro"}},
+				{"type":"function_call","id":"b","name":"g","arguments":{}}]}`,
+			want: llm.Response{
+				Message: assistant(
+					llm.Opaque{Provider: "gemini", Data: json.RawMessage(`{"signature":"c2ln","type":"thought"}`)},
+					llm.ToolCall{ID: "a", Name: "f", Args: json.RawMessage(`{"branch":"Centro"}`)},
+					llm.ToolCall{ID: "b", Name: "g", Args: json.RawMessage(`{}`)}),
+				StopReason: llm.StopToolUse,
+			},
+		},
+		{
+			name: "completed with a call",
+			body: `{"id":"i1","status":"completed","steps":[{"type":"function_call","id":"a","name":"f","arguments":{}}]}`,
+			want: llm.Response{
+				Message:    assistant(llm.ToolCall{ID: "a", Name: "f", Args: json.RawMessage(`{}`)}),
+				StopReason: llm.StopToolUse,
+			},
+		},
+		{
+			name: "call without arguments",
+			body: `{"id":"i1","status":"requires_action","steps":[{"type":"function_call","id":"a","name":"f"}]}`,
+			want: llm.Response{
+				Message:    assistant(llm.ToolCall{ID: "a", Name: "f", Args: json.RawMessage(`{}`)}),
+				StopReason: llm.StopToolUse,
+			},
+		},
+		{
+			name:    "requires action without calls",
+			body:    `{"id":"i1","status":"requires_action","steps":[]}`,
+			wantErr: "requires_action without function calls",
+		},
+		{
+			name: "incomplete",
+			body: `{"id":"i1","status":"incomplete","steps":[{"type":"model_output","content":[{"type":"text","text":"Baj"}]}]}`,
+			want: llm.Response{Message: assistant(llm.Text{Text: "Baj"}), StopReason: llm.StopMaxTokens},
+		},
+		{
+			name:    "failed with error",
+			body:    `{"id":"i1","status":"failed","errors":[{"code":"x","message":"y"}]}`,
+			wantErr: "gemini: interaction failed: x: y",
+		},
+		{name: "cancelled", body: `{"id":"i1","status":"cancelled"}`, wantErr: "gemini: interaction cancelled"},
+		{name: "budget exceeded", body: `{"id":"i1","status":"budget_exceeded"}`, wantErr: "gemini: interaction budget_exceeded"},
+		{name: "in progress", body: `{"id":"i1","status":"in_progress"}`, wantErr: "gemini: interaction in_progress"},
+		{
+			name: "model output error",
+			body: `{"id":"i1","status":"completed",
+				"steps":[{"type":"model_output","error":{"code":3,"message":"blocked"}}]}`,
+			wantErr: "gemini: model output error: 3: blocked",
+		},
+		{
+			name: "built-in tool step is opaque",
+			body: `{"id":"i1","status":"completed","steps":[{"type":"google_search_call","id":"s1","arguments":{"queries":["sat cfdi"]}}]}`,
+			want: llm.Response{
+				Message: assistant(llm.Opaque{Provider: "gemini",
+					Data: json.RawMessage(`{"arguments":{"queries":["sat cfdi"]},"id":"s1","type":"google_search_call"}`)}),
+				StopReason: llm.StopEnd,
+			},
+		},
+		{
+			name: "nil usage",
+			body: `{"id":"i1","status":"completed","steps":[]}`,
+			want: llm.Response{Message: assistant(), StopReason: llm.StopEnd},
+		},
+		{
+			name: "thought tokens count as output",
+			body: `{"id":"i1","status":"completed","steps":[],
+				"usage":{"total_input_tokens":10,"total_output_tokens":5,"total_thought_tokens":3}}`,
+			want: llm.Response{Message: assistant(), StopReason: llm.StopEnd, Usage: llm.Usage{InputTokens: 10, OutputTokens: 8}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := fromInteraction(interaction(t, tt.body))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			assertResponse(t, got, tt.want)
+		})
+	}
+}
+
+// assertResponse compares two responses, comparing JSON in Opaque data and
+// tool call arguments by value.
+func assertResponse(t *testing.T, got, want llm.Response) {
+	t.Helper()
+	if got.StopReason != want.StopReason || got.Usage != want.Usage || got.Message.Role != want.Message.Role {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if len(got.Message.Parts) != len(want.Message.Parts) {
+		t.Fatalf("parts = %+v, want %+v", got.Message.Parts, want.Message.Parts)
+	}
+	for i, g := range got.Message.Parts {
+		switch w := want.Message.Parts[i].(type) {
+		case llm.Opaque:
+			o, ok := g.(llm.Opaque)
+			if !ok || o.Provider != w.Provider {
+				t.Fatalf("part %d = %+v, want %+v", i, g, w)
+			}
+			assertJSON(t, o.Data, string(w.Data))
+		case llm.ToolCall:
+			c, ok := g.(llm.ToolCall)
+			if !ok || c.ID != w.ID || c.Name != w.Name {
+				t.Fatalf("part %d = %+v, want %+v", i, g, w)
+			}
+			assertJSON(t, c.Args, string(w.Args))
+		default:
+			if !reflect.DeepEqual(g, w) {
+				t.Fatalf("part %d = %+v, want %+v", i, g, w)
+			}
+		}
+	}
+}
+
+func TestFromInteractionNil(t *testing.T) {
+	if _, err := fromInteraction(nil); err == nil {
+		t.Fatal("want error for nil interaction")
+	}
+}
+
+// TestFromInteractionMarshalErrors covers steps that cannot be encoded again,
+// which JSON from the API never produces.
+func TestFromInteractionMarshalErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		step interactions.Step
+	}{
+		{"arguments", interactions.NewStep(interactions.FunctionCallStep{ID: "a", Arguments: map[string]any{"x": math.Inf(1)}})},
+		{"opaque step", interactions.NewStepUnknown(json.RawMessage(`{`))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := &interactions.Interaction{Status: interactions.InteractionStatusCompleted, Steps: []interactions.Step{tt.step}}
+			if _, err := fromInteraction(in); err == nil {
+				t.Fatal("want error")
+			}
+		})
+	}
+}
+
+// TestRoundTrip proves a reply goes back to Gemini exactly as it came,
+// thought signature included.
+func TestRoundTrip(t *testing.T) {
+	steps := `[
+		{"type":"thought","signature":"c2lnbmF0dXJl","summary":[{"type":"text","text":"Necesito el margen."}]},
+		{"type":"function_call","id":"a","name":"branch_margin","arguments":{"branch":"Centro"}}
+	]`
+	res, err := fromInteraction(interaction(t, `{"id":"i1","status":"requires_action","steps":`+steps+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := toSteps([]llm.Message{res.Message})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSON(t, got, steps)
 }
