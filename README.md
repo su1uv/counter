@@ -1,6 +1,6 @@
 # counter
 
-Counter is a Go service. A store manager asks a question in Spanish or English, and an agent answers by calling typed SQL tools over sales, inventory and cash-register data, and by retrieving passages from operating manuals and SAT CFDI guides, with citations. This repository currently holds only the foundation: config, HTTP server, Postgres, migrations and typed queries.
+Counter is a Go service. A store manager asks a question in Spanish or English, and an agent answers by calling typed SQL tools over sales, inventory and cash-register data, and by retrieving passages from operating manuals and SAT CFDI guides, with citations. This repository currently holds the foundation (config, HTTP server, Postgres, migrations and typed queries) and a provider-neutral LLM interface (`internal/llm`) with a Gemini adapter.
 
 ## Documentation
 
