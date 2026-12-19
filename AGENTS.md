@@ -29,3 +29,8 @@ The bots only report. Fixing what they find follows the normal process: a plan, 
 ## Follow-ups
 
 A follow-up is added only after Emilio's explicit approval. This section stays within 60 lines.
+
+Do these before building the agent loop on `internal/llm/gemini` (PR #11):
+
+- Add a total time limit to `Provider.Generate`. The SDK waits for Google's `Retry-After` before each of its 4 retries, with no cap, so without a context deadline an overloaded model can block a call for minutes. Test it with a server that sends `Retry-After`.
+- Define what happens when a cut-off reply (`StopMaxTokens`) contains a tool call. Today the call stays in the message, and a caller that runs tools only on `StopToolUse` would leave it without a result. Add the case to `TestFromInteraction`.
