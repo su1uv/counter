@@ -15,6 +15,17 @@ Counter is a Go service. A store manager asks, in Spanish or English, a question
 - Never push to `main`, and never push to a branch that runs an automated pipeline, such as staging or pre-prod.
 - When a task finishes, reread this file. If it should change, show the proposed edit and wait for Emilio's explicit approval before changing it.
 
+## PR bots
+
+Two local skills check a PR before it is merged into `main`. They live in `.claude/skills/`, which is not committed, so they exist only on Emilio's machine. If they are missing, say so and continue.
+
+- `go-pr-review`: reviews the code as a senior Go developer and posts a short review with a verdict.
+- `qa-bot`: runs the service at the PR commit, tests the new behavior with hurl, and posts a pass/fail report. It applies only when the PR changes something visible over HTTP.
+
+After opening a draft PR, decide which of them apply. Tell Emilio which ones and why, then ask to run them. Wait for his explicit OK every time: an OK covers only the named skills, on that PR, for one run, including posting the result. Run them again after new commits only with a new OK.
+
+The bots only report. Fixing what they find follows the normal process: a plan, then Emilio's approval.
+
 ## Follow-ups
 
 A follow-up is added only after Emilio's explicit approval. This section stays within 60 lines.
