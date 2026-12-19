@@ -17,7 +17,7 @@ Counter is a Go service. A store manager asks, in Spanish or English, a question
 
 ## PR bots
 
-Two local skills check a PR before it is merged into `main`. They live in `.claude/skills/`, which is not committed, so they exist only on Emilio's machine. If they are missing, say so and continue.
+Two skills in `.claude/skills/` check a PR before it is merged into `main`. If the current branch does not have them yet, say so and continue.
 
 - `go-pr-review`: reviews the code as a senior Go developer and posts a short review with a verdict.
 - `qa-bot`: runs the service at the PR commit, tests the new behavior with hurl, and posts a pass/fail report. It applies only when the PR changes something visible over HTTP.
