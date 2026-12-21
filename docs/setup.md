@@ -17,6 +17,8 @@
 | `TEST_DATABASE_URL` | integration tests | tests skip when unset |
 | `TEST_GEMINI_API_KEY` | live Gemini test | test skips when unset; billed calls |
 | `TEST_GEMINI_MODEL` | live Gemini test | default `gemini-4-hydrogen` |
+| `TEST_CLAUDE_API_KEY` | live Claude test | test skips when unset; billed calls |
+| `TEST_CLAUDE_MODEL` | live Claude test | default `claude-haiku-5-5` |
 
 See `.env.example`. There is no `.env` loader: `export` the variables. If port 5432 is taken, start Compose with `POSTGRES_PORT=5433` and adjust the URLs.
 

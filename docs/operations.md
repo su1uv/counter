@@ -17,6 +17,7 @@ make test               # unit tests, no database
 make test-integration   # needs `make db-up`; uses the counter_test database
 make cover              # coverage profile
 TEST_GEMINI_API_KEY=... go test -run Live ./internal/llm/gemini   # real API calls, never in CI
+TEST_CLAUDE_API_KEY=... go test -run Live ./internal/llm/claude   # real API calls, never in CI
 ```
 
 CI runs on every pull request and on pushes to `main`. It runs `golangci-lint run ./...` (v2.15.0, config in `.golangci.yml`), `go mod tidy -diff`, `make sqlc-check`, and `make test-integration` against `pgvector/pgvector:pg18-trixie`. pgvector 0.8.7 is in the image, and no migration creates the extension.
