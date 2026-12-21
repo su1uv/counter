@@ -9,6 +9,13 @@ import (
 
 // Provider sends one turn of a conversation to a model and returns its reply.
 // It is stateless: every call carries the full history.
+//
+// Callers must follow these rules, whichever provider they use:
+//   - Within one conversation, keep Request.System and Request.Tools fixed and
+//     only append to Request.Messages. A provider may tie Opaque parts to
+//     everything that was sent before them. Values that change, such as today's
+//     date, belong in a user message, not in the system prompt.
+//   - After StopMaxTokens, append a user message before calling Generate again.
 type Provider interface {
 	Generate(ctx context.Context, req Request) (Response, error)
 }
