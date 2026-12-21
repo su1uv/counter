@@ -1,13 +1,17 @@
 // Package claude implements llm.Provider over the Claude Messages API.
 //
-// Claude checks that the thinking blocks sent back to it belong to the same
-// conversation. Within one conversation, callers must keep Request.System and
-// Request.Tools fixed and only append messages. Values that change, such as
-// today's date, belong in a user message, not in the system prompt.
+// The caller rules of llm.Provider matter here for two reasons. Claude ties each
+// thinking block to the system prompt, tools and messages before it; if any of
+// them changes, the next call can fail, or Claude reasons from outdated thinking.
+// And a cut-off reply can end with a thinking block, which Claude accepts back
+// only when a user message follows it.
 //
-// A reply cut off by the token limit holds no tool calls and can end with a
-// thinking block, so a caller that continues after it must append a user
-// message first.
+// A cut-off reply never holds tool calls: they may be incomplete, so this
+// package drops them.
+//
+// If a reply that ends with end_turn or stop_sequence holds a tool call, the
+// stop reason is llm.StopEnd and the call stays in the message. Anthropic does
+// not document such a reply. The Gemini adapter returns llm.StopToolUse instead.
 package claude
 
 import (
