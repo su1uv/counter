@@ -163,3 +163,55 @@ func toTools(tools []llm.Tool) ([]anthropic.ToolUnionParam, error) {
 	}
 	return out, nil
 }
+
+// fromMessage translates a Claude reply into a neutral response.
+func fromMessage(m *anthropic.Message) (llm.Response, error) {
+	if m == nil {
+		return llm.Response{}, errors.New("claude: empty response")
+	}
+	stop, err := stopReason(m)
+	if err != nil {
+		return llm.Response{}, err
+	}
+	msg := llm.Message{Role: llm.RoleAssistant}
+	for _, block := range m.Content {
+		switch block.Type {
+		case "text":
+			if block.Text != "" {
+				msg.Parts = append(msg.Parts, llm.Text{Text: block.Text})
+			}
+		case "tool_use":
+			// In a cut-off reply the call may be incomplete, and the API rejects
+			// a history that holds a call without a result.
+			if stop != llm.StopMaxTokens {
+				msg.Parts = append(msg.Parts, llm.ToolCall{ID: block.ID, Name: block.Name, Args: argsOrEmpty(block.Input)})
+			}
+		default:
+			msg.Parts = append(msg.Parts, llm.Opaque{Provider: providerName, Data: json.RawMessage(block.RawJSON())})
+		}
+	}
+	return llm.Response{Message: msg, StopReason: stop, Usage: fromUsage(m.Usage)}, nil
+}
+
+func stopReason(m *anthropic.Message) (llm.StopReason, error) {
+	switch m.StopReason {
+	case anthropic.StopReasonEndTurn, anthropic.StopReasonStopSequence:
+		return llm.StopEnd, nil
+	case anthropic.StopReasonToolUse:
+		return llm.StopToolUse, nil
+	case anthropic.StopReasonMaxTokens, anthropic.StopReasonModelContextWindowExceeded:
+		return llm.StopMaxTokens, nil
+	case anthropic.StopReasonRefusal:
+		return "", fmt.Errorf("claude: refused: category %q, explanation %q", m.StopDetails.Category, m.StopDetails.Explanation)
+	default:
+		return "", fmt.Errorf("claude: unexpected stop reason %q", m.StopReason)
+	}
+}
+
+// fromUsage adds up the whole prompt, because Claude's input_tokens leaves out cached tokens.
+func fromUsage(u anthropic.Usage) llm.Usage {
+	return llm.Usage{
+		InputTokens:  int(u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens),
+		OutputTokens: int(u.OutputTokens),
+	}
+}

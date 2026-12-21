@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anthropics/anthropic-sdk-go/v2"
+
 	"github.com/su1uv/counter/internal/llm"
 )
 
@@ -263,4 +265,169 @@ func TestToTools(t *testing.T) {
 			assertJSON(t, got, tt.want)
 		})
 	}
+}
+
+func message(t *testing.T, body string) *anthropic.Message {
+	t.Helper()
+	var m anthropic.Message
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatalf("unmarshal message: %v", err)
+	}
+	return &m
+}
+
+func TestFromMessage(t *testing.T) {
+	const (
+		thinking = `{"type":"thinking","thinking":"","signature":"c2ln"}`
+		redacted = `{"type":"redacted_thinking","data":"eA=="}`
+		unknown  = `{"type":"new_block", "value":{"b":1,"a":12345678901234567890}}`
+	)
+	tests := []struct {
+		name    string
+		body    string
+		want    llm.Response
+		wantErr string
+	}{
+		{
+			name: "text",
+			body: `{"stop_reason":"end_turn","content":[{"type":"text","text":"Bajó 3 puntos."}],
+				"usage":{"input_tokens":10,"output_tokens":5}}`,
+			want: llm.Response{
+				Message:    assistant(llm.Text{Text: "Bajó 3 puntos."}),
+				StopReason: llm.StopEnd,
+				Usage:      llm.Usage{InputTokens: 10, OutputTokens: 5},
+			},
+		},
+		{
+			name: "empty text is skipped",
+			body: `{"stop_reason":"end_turn","content":[{"type":"text","text":""},{"type":"text","text":"hola"}]}`,
+			want: llm.Response{Message: assistant(llm.Text{Text: "hola"}), StopReason: llm.StopEnd},
+		},
+		{
+			name: "empty reply",
+			body: `{"stop_reason":"end_turn","content":[]}`,
+			want: llm.Response{Message: assistant(), StopReason: llm.StopEnd},
+		},
+		{
+			name: "stop sequence",
+			body: `{"stop_reason":"stop_sequence","content":[{"type":"text","text":"hola"}]}`,
+			want: llm.Response{Message: assistant(llm.Text{Text: "hola"}), StopReason: llm.StopEnd},
+		},
+		{
+			name: "tool call",
+			body: `{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"a","name":"f","input":{"branch":"Centro"}}]}`,
+			want: llm.Response{
+				Message:    assistant(llm.ToolCall{ID: "a", Name: "f", Args: json.RawMessage(`{"branch":"Centro"}`)}),
+				StopReason: llm.StopToolUse,
+			},
+		},
+		{
+			name: "tool call without input",
+			body: `{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"a","name":"f"}]}`,
+			want: llm.Response{
+				Message:    assistant(llm.ToolCall{ID: "a", Name: "f", Args: json.RawMessage(`{}`)}),
+				StopReason: llm.StopToolUse,
+			},
+		},
+		{
+			name: "other blocks are opaque and keep their order",
+			body: `{"stop_reason":"end_turn","content":[` + thinking + `,` + redacted + `,{"type":"text","text":"hola"},` + unknown + `]}`,
+			want: llm.Response{
+				Message:    assistant(opaque(thinking), opaque(redacted), llm.Text{Text: "hola"}, opaque(unknown)),
+				StopReason: llm.StopEnd,
+			},
+		},
+		{
+			name: "cut-off reply drops tool calls",
+			body: `{"stop_reason":"max_tokens","content":[` + thinking + `,{"type":"tool_use","id":"a","name":"f","input":{}}]}`,
+			want: llm.Response{Message: assistant(opaque(thinking)), StopReason: llm.StopMaxTokens},
+		},
+		{
+			name: "full context window",
+			body: `{"stop_reason":"model_context_window_exceeded","content":[{"type":"text","text":"Baj"},
+				{"type":"tool_use","id":"a","name":"f","input":{}}]}`,
+			want: llm.Response{Message: assistant(llm.Text{Text: "Baj"}), StopReason: llm.StopMaxTokens},
+		},
+		{
+			name: "cached tokens count as input",
+			body: `{"stop_reason":"end_turn","content":[],"usage":{"input_tokens":10,
+				"cache_read_input_tokens":200,"cache_creation_input_tokens":3000,"output_tokens":5}}`,
+			want: llm.Response{
+				Message:    assistant(),
+				StopReason: llm.StopEnd,
+				Usage:      llm.Usage{InputTokens: 3210, OutputTokens: 5},
+			},
+		},
+		{
+			name: "refusal",
+			body: `{"stop_reason":"refusal","content":[],
+				"stop_details":{"type":"refusal","category":"cyber","explanation":"not allowed"}}`,
+			wantErr: `claude: refused: category "cyber", explanation "not allowed"`,
+		},
+		{
+			name:    "refusal without details",
+			body:    `{"stop_reason":"refusal","content":[],"stop_details":null}`,
+			wantErr: `claude: refused: category "", explanation ""`,
+		},
+		{
+			name:    "pause turn",
+			body:    `{"stop_reason":"pause_turn","content":[]}`,
+			wantErr: `claude: unexpected stop reason "pause_turn"`,
+		},
+		{
+			name:    "no stop reason",
+			body:    `{"stop_reason":null,"content":[]}`,
+			wantErr: `claude: unexpected stop reason ""`,
+		},
+		{
+			name:    "unknown stop reason",
+			body:    `{"stop_reason":"new_reason","content":[]}`,
+			wantErr: `claude: unexpected stop reason "new_reason"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := fromMessage(message(t, tt.body))
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			// The JSON in the parts must be exactly what Claude sent, so no JSON comparison here.
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFromMessageNil(t *testing.T) {
+	if _, err := fromMessage(nil); err == nil {
+		t.Fatal("want error for nil message")
+	}
+}
+
+// TestRoundTrip proves a reply goes back to Claude exactly as it came,
+// thinking signatures included.
+func TestRoundTrip(t *testing.T) {
+	const content = `[
+		{"type":"thinking","thinking":"","signature":"c2lnbmF0dXJl"},
+		{"type":"redacted_thinking","data":"eA=="},
+		{"type":"text","text":"Reviso el margen."},
+		{"type":"new_block","value":{"b":1}},
+		{"type":"tool_use","id":"a","name":"branch_margin","input":{"branch":"Centro"}}
+	]`
+	res, err := fromMessage(message(t, `{"stop_reason":"tool_use","content":`+content+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := toMessages([]llm.Message{res.Message})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSON(t, got, `[{"role":"assistant","content":`+content+`}]`)
 }
