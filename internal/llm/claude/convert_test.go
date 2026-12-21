@@ -330,6 +330,11 @@ func TestFromMessage(t *testing.T) {
 			},
 		},
 		{
+			name:    "tool use without tool calls",
+			body:    `{"stop_reason":"tool_use","content":[` + thinking + `]}`,
+			wantErr: "claude: stop reason tool_use without tool calls",
+		},
+		{
 			name: "other blocks are opaque and keep their order",
 			body: `{"stop_reason":"end_turn","content":[` + thinking + `,` + redacted + `,{"type":"text","text":"hola"},` + unknown + `]}`,
 			want: llm.Response{

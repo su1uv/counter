@@ -194,6 +194,9 @@ func fromMessage(m *anthropic.Message) (llm.Response, error) {
 			msg.Parts = append(msg.Parts, llm.Opaque{Provider: providerName, Data: json.RawMessage(block.RawJSON())})
 		}
 	}
+	if stop == llm.StopToolUse && len(msg.ToolCalls()) == 0 {
+		return llm.Response{}, errors.New("claude: stop reason tool_use without tool calls")
+	}
 	return llm.Response{Message: msg, StopReason: stop, Usage: fromUsage(m.Usage)}, nil
 }
 
