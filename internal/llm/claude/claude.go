@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -94,8 +95,22 @@ func (p *Provider) Generate(ctx context.Context, req llm.Request) (llm.Response,
 
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	msg, err := p.client.Messages.New(ctx, params)
+	// If ctx ends while the SDK waits to retry, the SDK returns only the context
+	// error. Keep the status of the last attempt, to show why it was waiting.
+	var lastStatus int // 0 if the last attempt got no response
+	keepStatus := func(r *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		lastStatus = 0
+		res, err := next(r)
+		if res != nil {
+			lastStatus = res.StatusCode
+		}
+		return res, err
+	}
+	msg, err := p.client.Messages.New(ctx, params, option.WithMiddleware(keepStatus))
 	if err != nil {
+		if ctx.Err() != nil && lastStatus != 0 {
+			return llm.Response{}, fmt.Errorf("claude: create message (last status %d): %w", lastStatus, err)
+		}
 		return llm.Response{}, fmt.Errorf("claude: create message: %w", err)
 	}
 	return fromMessage(msg)

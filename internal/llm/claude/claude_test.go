@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,8 +49,8 @@ func (c *capturedRequest) Last() request {
 	return c.last
 }
 
-// newTestServer answers every request with status, header and body. It never blocks.
-func newTestServer(t *testing.T, status int, header map[string]string, body string) (*httptest.Server, *capturedRequest) {
+// newTestServer answers every request with status and body. It never blocks.
+func newTestServer(t *testing.T, status int, body string) (*httptest.Server, *capturedRequest) {
 	t.Helper()
 	got := &capturedRequest{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,9 +62,6 @@ func newTestServer(t *testing.T, status int, header map[string]string, body stri
 		got.last = request{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization"), body: decoded}
 		got.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		for k, v := range header {
-			w.Header().Set(k, v)
-		}
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	}))
@@ -136,7 +134,7 @@ func TestNewIgnoresEnv(t *testing.T) {
 }
 
 func TestGenerate(t *testing.T) {
-	srv, captured := newTestServer(t, http.StatusOK, nil, toolCallReply)
+	srv, captured := newTestServer(t, http.StatusOK, toolCallReply)
 	p := newTestProvider(t, srv, "")
 
 	req := question
@@ -174,7 +172,7 @@ func TestGenerate(t *testing.T) {
 }
 
 func TestGenerateOmitsEmptySystem(t *testing.T) {
-	srv, captured := newTestServer(t, http.StatusOK, nil, toolCallReply)
+	srv, captured := newTestServer(t, http.StatusOK, toolCallReply)
 	p := newTestProvider(t, srv, "claude-opus-5-5")
 
 	if _, err := p.Generate(context.Background(), question); err != nil {
@@ -221,7 +219,7 @@ func TestGenerateErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, got := newTestServer(t, tt.status, nil, tt.body)
+			srv, got := newTestServer(t, tt.status, tt.body)
 			p := newTestProvider(t, srv, "")
 			_, err := p.Generate(context.Background(), tt.req)
 			if err == nil {
@@ -229,6 +227,9 @@ func TestGenerateErrors(t *testing.T) {
 			}
 			if !strings.HasPrefix(err.Error(), "claude: ") {
 				t.Fatalf("err = %v, want claude: prefix", err)
+			}
+			if strings.Contains(err.Error(), "last status") {
+				t.Fatalf("err = %v, want no last status: the call did not time out", err)
 			}
 			if got.Hits() != tt.wantHits {
 				t.Fatalf("hits = %d, want %d", got.Hits(), tt.wantHits)
@@ -246,7 +247,7 @@ func TestGenerateErrors(t *testing.T) {
 }
 
 func TestGenerateCancelled(t *testing.T) {
-	srv, got := newTestServer(t, http.StatusOK, nil, toolCallReply)
+	srv, got := newTestServer(t, http.StatusOK, toolCallReply)
 	p := newTestProvider(t, srv, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -260,18 +261,69 @@ func TestGenerateCancelled(t *testing.T) {
 	}
 }
 
-// TestGenerateTimeout checks that the limit also covers the SDK's wait between retries.
+// TestGenerateTimeout checks that the limit also covers the SDK's wait between
+// retries, and that the error then names the status that caused the wait. The
+// server answers the first request with a 429 and never answers the second.
 func TestGenerateTimeout(t *testing.T) {
-	srv, got := newTestServer(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "60"},
-		`{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`)
-	p := newTestProvider(t, srv, "")
-	p.timeout = 100 * time.Millisecond
-
-	_, err := p.Generate(context.Background(), question)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	tests := []struct {
+		name       string
+		retryAfter string
+		cancel     bool // the caller cancels before the limit
+		wantHits   int32
+		wantIs     error
+		wantErr    string
+	}{
+		{
+			name:       "limit ends the wait",
+			retryAfter: "60",
+			wantHits:   1,
+			wantIs:     context.DeadlineExceeded,
+			wantErr:    "claude: create message (last status 429): context deadline exceeded",
+		},
+		{
+			name:       "caller cancels the wait",
+			retryAfter: "60",
+			cancel:     true,
+			wantHits:   1,
+			wantIs:     context.Canceled,
+			wantErr:    "claude: create message (last status 429): context canceled",
+		},
+		{
+			name:       "retry gets no response",
+			retryAfter: "0",
+			wantHits:   2,
+			wantIs:     context.DeadlineExceeded,
+			wantErr:    "claude: create message: context deadline exceeded",
+		},
 	}
-	if got.Hits() != 1 {
-		t.Fatalf("hits = %d, want 1", got.Hits())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body) // the server notices a closed connection only after this
+				if hits.Add(1) > 1 {
+					<-r.Context().Done()
+					return
+				}
+				w.Header().Set("Retry-After", tt.retryAfter)
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			t.Cleanup(srv.Close)
+			p := newTestProvider(t, srv, "")
+			p.timeout = 100 * time.Millisecond
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tt.cancel {
+				time.AfterFunc(p.timeout/2, cancel)
+			}
+
+			_, err := p.Generate(ctx, question)
+			if !errors.Is(err, tt.wantIs) || err.Error() != tt.wantErr {
+				t.Fatalf("err = %v, want %s", err, tt.wantErr)
+			}
+			if hits.Load() != tt.wantHits {
+				t.Fatalf("hits = %d, want %d", hits.Load(), tt.wantHits)
+			}
+		})
 	}
 }
