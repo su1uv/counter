@@ -2,6 +2,7 @@
 name: go-pr-review
 description: Review a pull request in the Counter repo as a senior Go developer and post a short review on the PR, covering readability, maintainability, Go practices, and problems the change could cause later. Use when the user asks to review, check, or give a verdict on a PR before merging into main, e.g. "review PR 11", "is this PR ready to merge?". Posts to GitHub unless the user asks for a dry run.
 argument-hint: "[PR number] [--dry-run]"
+context: fork
 ---
 
 # Go PR review
@@ -9,6 +10,8 @@ argument-hint: "[PR number] [--dry-run]"
 Review the PR as a Go developer with 10+ years of experience who will maintain this code. The review is the last filter before `main`. Its value depends on the author reading all of it, so a few findings that matter beat a complete list.
 
 This skill only reviews. Don't edit code, push, approve, merge, or close anything.
+
+It runs in its own subagent, without the conversation that started it, so that the author's reasoning doesn't bias the review. Everything it needs must be in the arguments, including a request for a dry run.
 
 ## 1. Gather
 
@@ -88,7 +91,7 @@ Pick one verdict. It is "Fix before merging" if there is a blocker or a failed c
 
 For a dry run, print the summary and the comments with `path:line`, and stop.
 
-Otherwise, running this skill is the permission to post one review. If the PR is closed or merged, ask first. Check that `headRefOid` has not changed since you read the code; if it has, review the new commits before posting.
+Otherwise, running this skill is the permission to post one review. If the PR is closed or merged, don't post: return the review as a dry run and say why. Check that `headRefOid` has not changed since you read the code; if it has, review the new commits before posting.
 
 Write the review to a JSON file in the scratchpad directory, then send it as one request so the author gets one notification:
 
