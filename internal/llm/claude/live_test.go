@@ -11,8 +11,11 @@ import (
 	"github.com/su1uv/counter/internal/llm"
 )
 
-// TestLiveToolRoundTrip calls the real Claude API. It proves that a tool call
-// round trip works, thinking blocks included. Calls are billed.
+// TestLiveToolRoundTrip calls the real Claude API. It proves that Claude accepts
+// tool results and its own thinking blocks back. It fails when Claude returned no
+// thinking block before a tool call, because then the second half is not proven.
+// Some models accept a changed thinking block without an error, so TestRoundTrip
+// is what proves that blocks go back unchanged. Calls are billed.
 func TestLiveToolRoundTrip(t *testing.T) {
 	key := os.Getenv("TEST_CLAUDE_API_KEY")
 	if key == "" {
@@ -25,47 +28,55 @@ func TestLiveToolRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	// Claude skips thinking on an easy question, so this one needs a calculation.
+	const question = "Antes de usar herramientas, razona con cuidado: Centro vendió 137 anillos a $1,849 " +
+		"con 12% de descuento en 41 de ellos, costo $1,103 cada uno, y tuvo 9 devoluciones de piezas con descuento. " +
+		"Calcula el margen exacto, compáralo con el margen reportado por la herramienta para Centro y Polanco, " +
+		"y explica cada diferencia posible."
 	req := llm.Request{
-		System: "Use the tools to answer. Reply in Spanish.",
-		Messages: []llm.Message{
-			{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{Text: "¿Cuál es el margen de la tienda Centro?"}}},
-		},
+		System:   "You analyse store data. Use the tools for all figures. Reply in Spanish.",
+		Messages: []llm.Message{user(llm.Text{Text: question})},
 		Tools: []llm.Tool{{
 			Name:        "branch_margin",
-			Description: "Returns the gross margin of a store branch for the current week.",
+			Description: "Returns the reported gross margin of a store branch for the current week.",
 			Parameters:  json.RawMessage(`{"type":"object","properties":{"branch":{"type":"string"}},"required":["branch"]}`),
 		}},
 	}
 
-	res, err := p.Generate(ctx, req)
-	if err != nil {
-		t.Fatalf("turn 1: %v", err)
+	const maxTurns = 5
+	var res llm.Response
+	for turn := 1; turn <= maxTurns; turn++ {
+		res, err = p.Generate(ctx, req)
+		if err != nil {
+			t.Fatalf("turn %d: %v", turn, err)
+		}
+		if res.StopReason != llm.StopToolUse {
+			break
+		}
+		var results []llm.Part
+		for _, call := range res.Message.ToolCalls() {
+			results = append(results, llm.ToolResult{CallID: call.ID, Name: call.Name, Content: `{"margin_pct":35.2}`})
+		}
+		req.Messages = append(req.Messages, res.Message, user(results...))
 	}
-	// Claude may skip thinking on an easy question. With 0 opaque parts, this
-	// run does not prove the thinking round trip.
-	opaqueParts := 0
-	for _, part := range res.Message.Parts {
-		if _, ok := part.(llm.Opaque); ok {
-			opaqueParts++
+	if len(req.Messages) == 1 {
+		t.Fatalf("got %+v, want a tool call first", res)
+	}
+	if res.StopReason != llm.StopEnd || !strings.Contains(res.Message.Text(), "35") || res.Usage.InputTokens <= 0 {
+		t.Fatalf("last turn = %+v, want an answer with the reported margin", res)
+	}
+
+	// The last call succeeded, so Claude accepted every part in req.Messages.
+	thinking := 0
+	for _, m := range req.Messages {
+		for _, part := range m.Parts {
+			if _, ok := part.(llm.Opaque); ok {
+				thinking++
+			}
 		}
 	}
-	t.Logf("turn 1 returned %d opaque parts", opaqueParts)
-
-	calls := res.Message.ToolCalls()
-	if res.StopReason != llm.StopToolUse || len(calls) != 1 || calls[0].Name != "branch_margin" {
-		t.Fatalf("turn 1 = %+v, want one branch_margin call", res)
+	if thinking == 0 {
+		t.Fatal("tool calls work, but Claude returned no thinking block before them, so the thinking round trip is not proven")
 	}
-
-	req.Messages = append(req.Messages, res.Message, llm.Message{Role: llm.RoleUser, Parts: []llm.Part{llm.ToolResult{
-		CallID:  calls[0].ID,
-		Name:    calls[0].Name,
-		Content: `{"branch":"Centro","margin_pct":31.5}`,
-	}}})
-	res, err = p.Generate(ctx, req)
-	if err != nil {
-		t.Fatalf("turn 2: %v", err)
-	}
-	if res.StopReason != llm.StopEnd || !strings.Contains(res.Message.Text(), "31") || res.Usage.InputTokens <= 0 {
-		t.Fatalf("turn 2 = %+v, want an answer with the margin", res)
-	}
+	t.Logf("Claude accepted %d thinking blocks back", thinking)
 }
